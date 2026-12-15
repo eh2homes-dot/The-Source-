@@ -1,5 +1,32 @@
 // ats.js — official ATS API fetchers (preferred over scraping; structured + reliable).
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Statuses worth trying again: rate limits, bot-protection blips (Esusu returns
+// an intermittent 403 to GitHub's runners), and server hiccups.
+export const RETRYABLE = new Set([403, 408, 425, 429, 500, 502, 503, 504]);
+
+// Run `attempt` up to `tries` times, waiting longer between each. `attempt`
+// returns { ok, status, value }; network errors are retried too. On final failure
+// it throws `${label} → ${status}` so run.js reports it and keeps existing rows.
+export async function withRetry(label, attempt, { tries = 3, waits = [3000, 10000] } = {}) {
+  let last = "network error";
+  let made = 0;
+  for (let i = 0; i < tries; i++) {
+    made++;
+    try {
+      const r = await attempt();
+      if (r.ok) return r.value;
+      last = r.status;
+      if (!RETRYABLE.has(r.status)) break;
+    } catch (err) {
+      last = err.message;
+    }
+    if (i < tries - 1) await sleep(waits[Math.min(i, waits.length - 1)]);
+  }
+  throw new Error(`${label} → ${last}${made > 1 ? ` (after ${made} tries)` : ""}`);
+}
+
 export async function fetchGreenhouse(token, company) {
   const res = await fetch(`https://boards-api.greenhouse.io/v1/boards/${token}/jobs?content=true`);
   if (!res.ok) throw new Error(`Greenhouse ${token} → ${res.status}`);
@@ -66,9 +93,10 @@ export async function fetchWorkable(token, company) {
 // Esusu moved off Greenhouse to Deel in 2026. Their careers page loads roles from
 // their own public JSON endpoint; each role's apply page lives on jobs.deel.com.
 export async function fetchEsusu({ listUrl, deelBoard }) {
-  const res = await fetch(listUrl);
-  if (!res.ok) throw new Error(`Esusu careers API → ${res.status}`);
-  const data = await res.json();
+  const data = await withRetry("Esusu careers API", async () => {
+    const res = await fetch(listUrl, { headers: { Accept: "application/json" } });
+    return { ok: res.ok, status: res.status, value: res.ok ? await res.json() : null };
+  });
   return (data.data || []).map((j) => ({
     title: (j.title || "").trim(),
     location: (j.locations || []).join(" / ") || "Remote",

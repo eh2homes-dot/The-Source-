@@ -50,17 +50,39 @@ async function main() {
   let total = 0;
   const problems = []; // { company, kind: "error" | "dropped", detail }
 
+  const empty = []; // companies showing no roles after this run (listed every run, not just the first day)
+
   for (const c of targets) {
     try {
       const before = await countCompanyJobs(c.company, c.hub);
-      const jobs = await getJobsFor(c);
+      let jobs = await getJobsFor(c);
+
+      // Had roles yesterday, none today: usually a glitch, sometimes a moved careers
+      // page (e.g. Reffie, Nov 2026). Ask once more before believing it.
+      if (before > 0 && jobs.length === 0) {
+        await new Promise((r) => setTimeout(r, 10000));
+        jobs = await getJobsFor(c);
+      }
+
+      if (before > 0 && jobs.length === 0 && c.method === "workday") {
+        // Workday has returned empty lists for companies that clearly still have
+        // openings (Progress Residential: 40 → 0 → 40 → 0 in Dec 2026). Don't wipe
+        // the board on that — keep the existing rows and flag it. Because the rows
+        // stay, this is flagged again on every run until it's resolved. If the
+        // company really has no openings, delete its rows in Supabase to clear it.
+        console.error(`  ✗ ${c.company.padEnd(28)} returned 0 roles (had ${before}) — kept existing roles`);
+        problems.push({ company: c.company, kind: "error", detail: `Workday returned 0 roles (had ${before}); kept the existing ${before} — check their careers page` });
+        total += before;
+        continue;
+      }
+
       const n = await syncCompanyJobs(c.company, c.hub, jobs);
       total += n;
       console.log(`  ✓ ${c.company.padEnd(28)} ${n} live roles`);
-      // A source that had roles yesterday and returns none today has usually moved
-      // its careers page (e.g. Reffie, Nov 2026). Flag it once; tomorrow "before" is 0.
       if (before > 0 && n === 0) {
         problems.push({ company: c.company, kind: "dropped", detail: `had ${before} roles, now 0 — check whether their careers page moved` });
+      } else if (n === 0) {
+        empty.push(c.company);
       }
     } catch (err) {
       // A failed source must NOT inject fake data — we keep its existing rows and move on.
@@ -80,6 +102,12 @@ async function main() {
     }
   }
 
+  // A drop to zero fails the run only on the first day. After that, keep it in
+  // view (without failing the run) so a source can't quietly sit at 0 for weeks.
+  if (empty.length) {
+    console.log(`::warning title=Showing no roles::${empty.join(", ")} — fine if they truly aren't hiring; otherwise check their careers pages`);
+  }
+
   // Run summary on the GitHub Actions run page.
   if (process.env.GITHUB_STEP_SUMMARY) {
     const lines = [`### Job scrape: ${total} roles synced`, ""];
@@ -89,6 +117,7 @@ async function main() {
     } else {
       lines.push("All sources scraped cleanly.");
     }
+    if (empty.length) lines.push("", `**Showing no roles:** ${empty.join(", ")}`);
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
   }
 

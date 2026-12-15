@@ -14,6 +14,7 @@
 // copying the URL. Fill those into config.js.
 
 import { chromium } from "playwright";
+import { withRetry } from "../ats.js";
 
 export async function scrapeWorkday({ tenant, wd, site }) {
   const endpoint = `https://${tenant}.${wd}.myworkdayjobs.com/wday/cxs/${tenant}/${site}/jobs`;
@@ -25,12 +26,17 @@ export async function scrapeWorkday({ tenant, wd, site }) {
     const limit = 20;
     // Workday returns paginated JSON via POST; loop until we've pulled everything.
     while (true) {
-      const resp = await page.request.post(endpoint, {
-        headers: { "Content-Type": "application/json" },
-        data: { appliedFacets: {}, limit, offset, searchText: "" },
+      // A refused or failed page used to `break` silently, returning an empty (or
+      // partial) list that then wiped the company's rows — that's what made
+      // Progress Residential flip between 40 and 0 in Dec 2026. Now it retries,
+      // then throws, so run.js keeps the existing rows and reports the status code.
+      const body = await withRetry(`Workday ${tenant}/${site}`, async () => {
+        const resp = await page.request.post(endpoint, {
+          headers: { "Content-Type": "application/json" },
+          data: { appliedFacets: {}, limit, offset, searchText: "" },
+        });
+        return { ok: resp.ok(), status: resp.status(), value: resp.ok() ? await resp.json() : null };
       });
-      if (!resp.ok()) break;
-      const body = await resp.json();
       const postings = body.jobPostings || [];
       for (const p of postings) {
         jobs.push({
