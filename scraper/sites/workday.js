@@ -16,27 +16,51 @@
 import { chromium } from "playwright";
 import { withRetry } from "../ats.js";
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 export async function scrapeWorkday({ tenant, wd, site }) {
-  const endpoint = `https://${tenant}.${wd}.myworkdayjobs.com/wday/cxs/${tenant}/${site}/jobs`;
+  const origin = `https://${tenant}.${wd}.myworkdayjobs.com`;
+  const careersPage = `${origin}/${site}`;
+  const endpoint = `${origin}/wday/cxs/${tenant}/${site}/jobs`;
+  const label = `Workday ${tenant}/${site}`;
+  const limit = 20;
   const jobs = [];
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
-    let offset = 0;
-    const limit = 20;
-    // Workday returns paginated JSON via POST; loop until we've pulled everything.
-    while (true) {
-      // A refused or failed page used to `break` silently, returning an empty (or
-      // partial) list that then wiped the company's rows — that's what made
-      // Progress Residential flip between 40 and 0 in Dec 2026. Now it retries,
-      // then throws, so run.js keeps the existing rows and reports the status code.
-      const body = await withRetry(`Workday ${tenant}/${site}`, async () => {
+
+    // Open the careers page first. Calling the jobs endpoint cold (no page visit,
+    // no Workday session cookies) is what got 429 "too many requests" from GitHub's
+    // runners in Dec 2026. Loading the page sets those cookies, and the page itself
+    // asks for the first batch of jobs — we capture that response if it's good.
+    const firstBatch = page
+      .waitForResponse((r) => r.url().startsWith(endpoint) && r.request().method() === "POST", { timeout: 45000 })
+      .catch(() => null);
+    await page.goto(careersPage, { waitUntil: "domcontentloaded", timeout: 45000 }).catch(() => {});
+    const first = await firstBatch;
+    let firstBody = first && first.ok() ? await first.json().catch(() => null) : null;
+
+    // Later pages (and the first, if the page's own request didn't come through)
+    // reuse the page's cookies. A refused page throws after retries — never a silent
+    // empty list, which used to wipe the company's rows (Progress Residential
+    // flipping 40 → 0 in Dec 2026). run.js then keeps the existing rows.
+    const fetchBatch = (offset) =>
+      withRetry(label, async () => {
         const resp = await page.request.post(endpoint, {
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", Accept: "application/json", Origin: origin, Referer: careersPage },
           data: { appliedFacets: {}, limit, offset, searchText: "" },
         });
-        return { ok: resp.ok(), status: resp.status(), value: resp.ok() ? await resp.json() : null };
-      });
+        return { ok: resp.ok(), status: resp.status(), retryAfter: resp.headers()["retry-after"], value: resp.ok() ? await resp.json() : null };
+      }, { tries: 4, waits: [5000, 20000, 45000] });
+
+    let offset = 0;
+    let total = 0;
+    // Workday returns paginated JSON via POST; loop until we've pulled everything.
+    while (true) {
+      // The page's own request may use a different page size, so only reuse it for offset 0
+      // and keep paging from however many postings it actually returned.
+      const body = offset === 0 && firstBody ? firstBody : await fetchBatch(offset);
+      firstBody = null;
       const postings = body.jobPostings || [];
       for (const p of postings) {
         jobs.push({
@@ -47,8 +71,11 @@ export async function scrapeWorkday({ tenant, wd, site }) {
           type: p.timeType || "Full-time",
         });
       }
-      offset += limit;
-      if (offset >= (body.total || 0) || postings.length === 0) break;
+      // Workday often reports `total` only on the first page, so remember it.
+      if (offset === 0) total = body.total || 0;
+      offset += postings.length;
+      if (offset >= total || postings.length === 0) break;
+      await sleep(1500); // pace the paging so we don't trip the rate limit ourselves
     }
   } finally {
     await browser.close();
