@@ -33,7 +33,7 @@ export const COMPANIES = [
   // Big REIT operators run Workday. tenant/wd/site below were captured from each
   // company's real careers URL and verified live against the cxs/jobs feed on 2026-06-06.
   { company: "Progress Residential", hub: "opco", method: "workday", tenant: "pretiumenterpriseservices", wd: "wd1", site: "PR" },     // Progress Residential careers run under parent Pretium Enterprise Services (verified ~50)
-  { company: "Tricon Residential",   hub: "opco", method: "workday", tenant: "tricon",                    wd: "wd3", site: "tricon" }, // verified ~19
+  { company: "Tricon Residential",   hub: "opco", method: "workday", tenant: "tricon",                    wd: "wd3", site: "tricon", alert: false }, // verified ~19. alert:false — Workday refused GitHub's runners (429) for Tricon on every attempt from 2026-12-19 to 12-21, so a failure here is a warning, not a failed run. Remove once it refreshes reliably again.
 
   // Invitation Homes' careers site is Paradox.ai (NOT Workday — the legacy
   // invitationhomes.wd1.myworkdayjobs.com/INVH Workday host is dead, 422/500). The Paradox
