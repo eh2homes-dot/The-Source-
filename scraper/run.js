@@ -12,11 +12,29 @@ import { fetchGreenhouse, fetchLever, fetchBreezy, fetchWorkable, fetchEsusu } f
 import { scrapeWorkday, scrapeGenericDOM } from "./sites/workday.js";
 import { scrapeJsonLd } from "./sites/jsonld.js";
 import { scrapeReffie } from "./sites/reffie.js";
-import { syncCompanyJobs, countCompanyJobs } from "./supabase.js";
+import { syncCompanyJobs, countCompanyJobs, lastSyncedAt } from "./supabase.js";
 import { appendFileSync } from "node:fs";
 
 const hubArg = process.argv.find((a) => a.startsWith("--hub="));
 const hubFilter = hubArg ? hubArg.split("=")[1] : null;
+
+// Workday and Esusu regularly refuse GitHub's shared runner addresses (429 / 403)
+// for a run or two, then work again from the next runner. So the workflow runs
+// several times a day, and a source that fails only fails the run (= GitHub emails
+// you) once the roles we're still showing for it are older than this many hours.
+const STALE_HOURS = Number(process.env.STALE_HOURS) || 48;
+
+// A source failed but we kept its existing rows. Decide whether that's worth an
+// alert yet: { stale: true } fails the run, { stale: false } is only a warning.
+async function failedSource(c, detail) {
+  const last = await lastSyncedAt(c.company, c.hub);
+  if (!last) return { company: c.company, kind: "error", detail }; // nothing on the board to fall back on — alert now
+  const hours = Math.round((Date.now() - last.getTime()) / 3600000);
+  if (hours >= STALE_HOURS) {
+    return { company: c.company, kind: "error", detail: `${detail} — no successful refresh for ${hours}h` };
+  }
+  return { company: c.company, kind: "blocked", detail: `${detail} — still showing roles from ${hours}h ago` };
+}
 
 async function getJobsFor(c) {
   let jobs;
@@ -48,7 +66,9 @@ async function main() {
 
   console.log(`Scraping ${targets.length} companies${hubFilter ? ` (${hubFilter})` : ""}…\n`);
   let total = 0;
-  const problems = []; // { company, kind: "error" | "dropped", detail }
+  const problems = []; // fail the run: { company, kind: "error" | "dropped", detail }
+  const blocked = [];  // failed this run but refreshed recently — warn only
+  const note = (p) => (p.kind === "blocked" ? blocked : problems).push(p);
 
   const empty = []; // companies showing no roles after this run (listed every run, not just the first day)
 
@@ -71,7 +91,7 @@ async function main() {
         // stay, this is flagged again on every run until it's resolved. If the
         // company really has no openings, delete its rows in Supabase to clear it.
         console.error(`  ✗ ${c.company.padEnd(28)} returned 0 roles (had ${before}) — kept existing roles`);
-        problems.push({ company: c.company, kind: "error", detail: `Workday returned 0 roles (had ${before}); kept the existing ${before} — check their careers page` });
+        note(await failedSource(c, `Workday returned 0 roles (had ${before}); kept the existing ${before}`));
         total += before;
         continue;
       }
@@ -87,7 +107,7 @@ async function main() {
     } catch (err) {
       // A failed source must NOT inject fake data — we keep its existing rows and move on.
       console.error(`  ✗ ${c.company.padEnd(28)} ${err.message}`);
-      problems.push({ company: c.company, kind: "error", detail: err.message.split("\n")[0] });
+      note(await failedSource(c, err.message.split("\n")[0]));
     }
   }
 
@@ -102,6 +122,11 @@ async function main() {
     }
   }
 
+  if (blocked.length) {
+    console.log(`\n${blocked.length} source(s) failed this run but refreshed in the last ${STALE_HOURS}h (not failing the run):`);
+    for (const p of blocked) console.log(`::warning title=${p.company}: skipped this run::${p.detail}`);
+  }
+
   // A drop to zero fails the run only on the first day. After that, keep it in
   // view (without failing the run) so a source can't quietly sit at 0 for weeks.
   if (empty.length) {
@@ -111,9 +136,10 @@ async function main() {
   // Run summary on the GitHub Actions run page.
   if (process.env.GITHUB_STEP_SUMMARY) {
     const lines = [`### Job scrape: ${total} roles synced`, ""];
-    if (problems.length) {
+    if (problems.length || blocked.length) {
       lines.push("| Company | Problem |", "|---|---|");
       for (const p of problems) lines.push(`| ${p.company} | ${p.kind === "error" ? "Failed: " : ""}${p.detail.replace(/\|/g, "/")} |`);
+      for (const p of blocked) lines.push(`| ${p.company} | Skipped this run: ${p.detail.replace(/\|/g, "/")} |`);
     } else {
       lines.push("All sources scraped cleanly.");
     }
