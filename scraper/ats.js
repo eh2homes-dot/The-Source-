@@ -100,22 +100,10 @@ export async function fetchWorkable(token, company) {
 // Esusu moved off Greenhouse to Deel in 2026. Their careers page loads roles from
 // their own public JSON endpoint; each role's apply page lives on jobs.deel.com.
 export async function fetchEsusu({ listUrl, deelBoard }) {
-  let data;
-  try {
-    data = await withRetry("Esusu careers API", async () => {
-      const res = await fetch(listUrl, { headers: { Accept: "application/json" } });
-      return { ok: res.ok, status: res.status, value: res.ok ? await res.json() : null };
-    });
-  } catch (err) {
-    // Refused as a script (403 from GitHub's runners) — ask again as a browser.
-    // If that fails too, report both so the run log shows what was tried.
-    const { fetchJsonViaBrowser } = await import("./sites/browserJson.js");
-    try {
-      data = await fetchJsonViaBrowser(listUrl, "Esusu careers API");
-    } catch (err2) {
-      throw new Error(`${err.message}; then ${err2.message}`);
-    }
-  }
+  const data = await withRetry("Esusu careers API", async () => {
+    const res = await fetch(listUrl, { headers: { Accept: "application/json" } });
+    return { ok: res.ok, status: res.status, value: res.ok ? await res.json() : null };
+  });
   return (data.data || []).map((j) => ({
     title: (j.title || "").trim(),
     location: (j.locations || []).join(" / ") || "Remote",
