@@ -26,6 +26,21 @@ export async function countCompanyJobs(company, hub) {
   return count ?? 0;
 }
 
+// When this company's rows were last written, i.e. its last successful scrape
+// (every sync deletes and re-inserts, so created_at is the sync time). Returns a
+// Date, or null when the company has no rows or the lookup failed.
+export async function lastSyncedAt(company, hub) {
+  const { data, error } = await supabase
+    .from("jobs")
+    .select("created_at")
+    .eq("company", company)
+    .eq("hub", hub)
+    .order("created_at", { ascending: false })
+    .limit(1);
+  const t = !error && data?.[0]?.created_at ? new Date(data[0].created_at) : null;
+  return t && !Number.isNaN(t.getTime()) ? t : null;
+}
+
 // Replace all jobs for a given company with a fresh scrape.
 // Throws on a database error so run.js reports it instead of logging "0 live roles".
 // This keeps listings current: stale roles disappear, new ones appear.
