@@ -51,7 +51,7 @@ export async function scrapeWorkday({ tenant, wd, site }) {
           data: { appliedFacets: {}, limit, offset, searchText: "" },
         });
         return { ok: resp.ok(), status: resp.status(), retryAfter: resp.headers()["retry-after"], value: resp.ok() ? await resp.json() : null };
-      }, { tries: 4, waits: [5000, 20000, 45000] });
+      }, { tries: 2, waits: [5000] }); // a refused runner stays refused for minutes — the workflow retries on a fresh one instead
 
     let offset = 0;
     let total = 0;

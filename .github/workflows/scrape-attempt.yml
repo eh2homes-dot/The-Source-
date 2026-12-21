@@ -1,0 +1,51 @@
+# One scrape attempt on one fresh GitHub runner. Not run directly — "Daily job
+# scrape" (scrape.yml) calls this up to three times per run. Workday and Esusu
+# often refuse a given runner's address; a new attempt gets a new address.
+
+name: Scrape attempt
+
+on:
+  workflow_call:
+    inputs:
+      only:
+        description: Comma-separated company names to scrape (empty = all)
+        type: string
+        default: ""
+      defer:
+        description: Hand failed sources to the next attempt instead of failing
+        type: boolean
+        default: false
+    outputs:
+      retry:
+        description: Companies whose source failed in this attempt
+        value: ${{ jobs.scrape.outputs.retry }}
+
+jobs:
+  scrape:
+    runs-on: ubuntu-24.04 # pinned: Playwright does not support ubuntu-latest (26.04) yet
+    outputs:
+      retry: ${{ steps.run.outputs.retry }}
+    defaults:
+      run:
+        working-directory: scraper
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium (for Workday operators)
+        run: npx playwright install --with-deps chromium
+
+      - name: Scrape real jobs into Supabase
+        id: run
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          ONLY: ${{ inputs.only }}
+          DEFER: ${{ inputs.defer && '--defer' || '' }}
+        run: node run.js $DEFER
