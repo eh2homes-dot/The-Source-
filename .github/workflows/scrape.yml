@@ -29,27 +29,29 @@ concurrency:
   group: scrape
   cancel-in-progress: false
 
+# Up to three attempts, each on a fresh runner (see scrape-attempt.yml). The second
+# and third only run when a source failed, and only scrape the sources that failed.
+# The run fails (and GitHub emails you) only if the last attempt still has a problem.
 jobs:
-  scrape:
-    runs-on: ubuntu-24.04 # pinned: Playwright does not support ubuntu-latest (26.04) yet
-    defaults:
-      run:
-        working-directory: scraper
-    steps:
-      - uses: actions/checkout@v5
+  first:
+    uses: ./.github/workflows/scrape-attempt.yml
+    secrets: inherit
+    with:
+      defer: true
 
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "22"
+  second:
+    needs: first
+    if: ${{ always() && needs.first.outputs.retry != '' }}
+    uses: ./.github/workflows/scrape-attempt.yml
+    secrets: inherit
+    with:
+      only: ${{ needs.first.outputs.retry }}
+      defer: true
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Install Playwright Chromium (for Workday operators)
-        run: npx playwright install --with-deps chromium
-
-      - name: Scrape real jobs into Supabase
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: node run.js
+  third:
+    needs: second
+    if: ${{ always() && needs.second.result != 'skipped' && needs.second.outputs.retry != '' }}
+    uses: ./.github/workflows/scrape-attempt.yml
+    secrets: inherit
+    with:
+      only: ${{ needs.second.outputs.retry }}
