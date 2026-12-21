@@ -46,7 +46,7 @@ export const COMPANIES = [
   { company: "Lessen",      hub: "proptech", method: "lever",      token: "lessen" },     // property maintenance/renovation tech (verified ~56)
   { company: "Roofstock",   hub: "proptech", method: "greenhouse", token: "roofstock" },  // SFR investment marketplace/platform (verified ~52)
   { company: "Findigs",     hub: "proptech", method: "lever",      token: "findigs" },     // rental application & screening software (verified ~12)
-  { company: "Esusu",       hub: "proptech", method: "esusu", listUrl: "https://resident-api.esusurent.com/v1/careers/jobs", deelBoard: "b5e3689c-100a-472f-a2ad-4409cf300896" }, // rent reporting / credit building. Moved off Greenhouse to Deel; feed is the JSON their careers page loads. Re-verified 2026-11-23 (~7 roles)
+  { company: "Esusu",       hub: "proptech", method: "esusu", listUrl: "https://resident-api.esusurent.com/v1/careers/jobs", deelBoard: "b5e3689c-100a-472f-a2ad-4409cf300896", alert: false }, // alert:false — Esusu has refused GitHub's runners (403, even from a real browser) on every run since 2026-12-16, so a failure here is a warning, not a failed run. Remove once it is fetched from somewhere it allows. // rent reporting / credit building. Moved off Greenhouse to Deel; feed is the JSON their careers page loads. Re-verified 2026-11-23 (~7 roles)
   { company: "Flock Homes", hub: "proptech", method: "greenhouse", token: "flockhomes" },  // 721-exchange platform for SFR owners (verified ~3)
   { company: "Kiavi",       hub: "proptech", method: "greenhouse", token: "kiavi" },       // lending/fintech for real-estate investors (verified ~1)
 

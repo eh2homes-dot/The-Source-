@@ -28,8 +28,14 @@ const STALE_HOURS = Number(process.env.STALE_HOURS) || 48;
 // alert yet: { stale: true } fails the run, { stale: false } is only a warning.
 async function failedSource(c, detail) {
   const last = await lastSyncedAt(c.company, c.hub);
+  const hours = last ? Math.round((Date.now() - last.getTime()) / 3600000) : null;
+  // `alert: false` in config.js: a known, standing block (see Esusu). Keep it
+  // visible as a warning on every run, but never fail the run over it.
+  if (c.alert === false) {
+    const age = hours === null ? "no roles on the board" : `still showing roles from ${hours}h ago`;
+    return { company: c.company, kind: "blocked", detail: `${detail} — ${age} (alerts off in config.js)` };
+  }
   if (!last) return { company: c.company, kind: "error", detail }; // nothing on the board to fall back on — alert now
-  const hours = Math.round((Date.now() - last.getTime()) / 3600000);
   if (hours >= STALE_HOURS) {
     return { company: c.company, kind: "error", detail: `${detail} — no successful refresh for ${hours}h` };
   }
@@ -123,7 +129,7 @@ async function main() {
   }
 
   if (blocked.length) {
-    console.log(`\n${blocked.length} source(s) failed this run but refreshed in the last ${STALE_HOURS}h (not failing the run):`);
+    console.log(`\n${blocked.length} source(s) failed this run but are not failing the run (refreshed in the last ${STALE_HOURS}h, or alerts off):`);
     for (const p of blocked) console.log(`::warning title=${p.company}: skipped this run::${p.detail}`);
   }
 
